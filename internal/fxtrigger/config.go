@@ -33,7 +33,11 @@ func (c *Config) getConfig(path string) *Config {
 		log.Error("Invalid Config Directory", slog.Any("error", err))
 		return nil
 	}
-	defer root.Close()
+	defer func() {
+		if cerr := root.Close(); cerr != nil {
+			log.Error("Unable to close config directory", slog.Any("error", cerr))
+		}
+	}()
 
 	bytes, err := root.ReadFile(filepath.Base(path))
 	if err != nil {
