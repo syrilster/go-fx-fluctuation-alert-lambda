@@ -34,7 +34,6 @@ type ctxKey string
 
 const loggerKey ctxKey = "logger"
 
-var emailText = "HIGH"
 var fromCurrency string
 var toCurrency string
 var dbAmount float32
@@ -73,6 +72,9 @@ func Handler(ctx context.Context, request CustomEvent) error {
 	log.Info("Loading config values", slog.String("path", cfgPath))
 	var c Config
 	cfg := c.getConfig(cfgPath)
+	if cfg == nil {
+		return fmt.Errorf("failed to load config from path %q", cfgPath)
+	}
 
 	log.Info("Config Loaded Successfully")
 	cfg.ToEmail = os.Getenv("TO_EMAIL")
@@ -128,7 +130,7 @@ func process(ctx context.Context, cfg *Config, store *store.CurrencyStore, ses *
 
 	if sendEmail {
 		log.Info("Send email notification")
-		err := sesSendEmail(ses, fxAmount, cfg.ToEmail)
+		err := sesSendEmail(ses, fxAmount, alertLevel(fxAmount, float32(cfg.LowerBound)), cfg.ToEmail)
 		if err != nil {
 			return fmt.Errorf("failed to send email: %v", err)
 		}
@@ -143,10 +145,6 @@ func checkThresholdSatisfied(ctx context.Context, store *store.CurrencyStore, fx
 	log := loggerFromContext(ctx)
 	if fxAmount >= upperBound || fxAmount <= lowerBound {
 		log.Info("FX threshold satisfied")
-		if fxAmount <= lowerBound {
-			emailText = "LOW"
-		}
-
 		hashString := fmt.Sprint(hash())
 		log.Info(fmt.Sprintf("Computed hash value is: %s", hashString))
 		dbService := NewDBService(store)
@@ -216,7 +214,17 @@ func (d *DBService) getItem(ctx context.Context, hash string) (*store.Item, erro
 	return resp, nil
 }
 
-func sesSendEmail(sesClient *ses.Client, amount float32, toEmail string) error {
+// alertLevel reports whether an alerting rate breached the lower ("LOW") or upper
+// ("HIGH") bound. It is derived per invocation rather than kept in a package-level
+// variable, because Lambda reuses warm containers between invocations.
+func alertLevel(fxAmount, lowerBound float32) string {
+	if fxAmount <= lowerBound {
+		return "LOW"
+	}
+	return "HIGH"
+}
+
+func sesSendEmail(sesClient *ses.Client, amount float32, level string, toEmail string) error {
 	// Construct the SendEmailInput
 	emailParams := &sesv2.SendEmailInput{
 		Content: &types.EmailContent{
@@ -226,7 +234,7 @@ func sesSendEmail(sesClient *ses.Client, amount float32, toEmail string) error {
 				},
 				Body: &types.Body{
 					Text: &types.Content{
-						Data: aws.String(fromCurrency + " to " + toCurrency + " value is " + emailText + ". Current value is " + fmt.Sprintf("%f", amount)),
+						Data: aws.String(fromCurrency + " to " + toCurrency + " value is " + level + ". Current value is " + fmt.Sprintf("%f", amount)),
 					},
 				},
 			},

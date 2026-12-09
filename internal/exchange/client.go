@@ -60,42 +60,52 @@ func (c *Client) GetExchangeRate(ctx context.Context, request Request) (float32,
 		return defaultResp, err
 	}
 
-	response := unMarshallExchangeRate(r, request)
+	response, err := unMarshallExchangeRate(r, request)
+	if err != nil {
+		return defaultResp, err
+	}
 	return response, nil
 }
 
-func unMarshallExchangeRate(resp *Response, req Request) float32 {
+func unMarshallExchangeRate(resp *Response, req Request) (float32, error) {
 	var fromCurrency = req.FromCurrency
 	var toCurrency = req.ToCurrency
-	var conversionMultiple float32
-	var exchangeRate float32
+
 	if strings.EqualFold(fromCurrency, "USD") {
-		exchangeRate = getRateForCurrency(resp.Rates, toCurrency)
-		conversionMultiple = exchangeRate
-	} else if strings.EqualFold(toCurrency, "USD") {
-		exchangeRate = getRateForCurrency(resp.Rates, fromCurrency)
-		conversionMultiple = float32(1) / exchangeRate
-	} else {
-		// FromCurrency to USD and then USD to toCurrency
-		exchangeRate = getRateForCurrency(resp.Rates, toCurrency)
-		usdToFromCurrency := getRateForCurrency(resp.Rates, fromCurrency)
-		toCurrencyToUSD := float32(1) / exchangeRate
-		foreignCurrencyFactor := float32(1) / usdToFromCurrency
-		conversionMultiple = foreignCurrencyFactor / toCurrencyToUSD
+		return getRateForCurrency(resp.Rates, toCurrency)
 	}
 
-	return conversionMultiple
+	usdToFromCurrency, err := getRateForCurrency(resp.Rates, fromCurrency)
+	if err != nil {
+		return 0, err
+	}
+	if strings.EqualFold(toCurrency, "USD") {
+		return float32(1) / usdToFromCurrency, nil
+	}
+
+	// FromCurrency to USD and then USD to toCurrency
+	exchangeRate, err := getRateForCurrency(resp.Rates, toCurrency)
+	if err != nil {
+		return 0, err
+	}
+	toCurrencyToUSD := float32(1) / exchangeRate
+	foreignCurrencyFactor := float32(1) / usdToFromCurrency
+	return foreignCurrencyFactor / toCurrencyToUSD, nil
 }
 
-func getRateForCurrency(rates map[string]interface{}, currency string) float32 {
-	var exchangeRate float64
+// getRateForCurrency returns the USD-based rate for currency. A missing, non-numeric
+// or non-positive rate is an error: treating it as 0 would produce a false alert.
+func getRateForCurrency(rates map[string]any, currency string) (float32, error) {
 	for key, rate := range rates {
 		if strings.EqualFold(key, currency) {
-			exchangeRate = rate.(float64)
-			break
+			value, ok := rate.(float64)
+			if !ok || value <= 0 {
+				return 0, fmt.Errorf("invalid exchange rate for currency %q: %v", currency, rate)
+			}
+			return float32(value), nil
 		}
 	}
-	return float32(exchangeRate)
+	return 0, fmt.Errorf("exchange rate not found for currency %q", currency)
 }
 
 func (c *Client) buildCurrencyExchangeEndpoint() (endpoint string) {

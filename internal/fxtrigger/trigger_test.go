@@ -113,6 +113,50 @@ func TestHandlerFailure(t *testing.T) {
 	})
 }
 
+func TestHandlerConfigLoadFailure(t *testing.T) {
+	t.Setenv(configPathKey, "does-not-exist.yaml")
+	t.Setenv(lowerBound, "50")
+	t.Setenv(upperBound, "55")
+
+	var err error
+	require.NotPanics(t, func() {
+		err = Handler(context.Background(), CustomEvent{})
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "config")
+}
+
+// Lambda reuses warm containers, so a LOW alert must not leak into the next alert.
+func TestProcessAlertLevelDoesNotLeakBetweenInvocations(t *testing.T) {
+	var bodies []string
+	sesClient := &pses.Client{SES: &mockSES{sendEmailFunc: func(ctx context.Context, input *sesv2.SendEmailInput) (*sesv2.SendEmailOutput, error) {
+		bodies = append(bodies, *input.Content.Simple.Body.Text.Data)
+		return &sesv2.SendEmailOutput{}, nil
+	}}}
+
+	mockDynamo := new(mocks.DynamoDB)
+	mockDynamo.On("GetItem", mock.Anything, mock.Anything).Return(&dynamodb.GetItemOutput{
+		Item: map[string]types.AttributeValue{
+			"hash":           &types.AttributeValueMemberS{Value: "testHash"},
+			"currency_value": &types.AttributeValueMemberN{Value: "123.45"},
+			"expires_at":     &types.AttributeValueMemberN{Value: "1672531199"},
+		},
+	}, nil)
+	s := store.NewCurrencyStore("t", mockDynamo)
+
+	// dummyConfig bounds are 55 (LOW) and 58 (HIGH).
+	for _, rate := range []float32{50, 59} {
+		eClient := &mockExchange{GetExchangeRateFunc: func(ctx context.Context, request exchange.Request) (float32, error) {
+			return rate, nil
+		}}
+		require.NoError(t, process(context.Background(), dummyConfig, s, sesClient, eClient, exchange.Request{}))
+	}
+
+	require.Len(t, bodies, 2)
+	assert.Contains(t, bodies[0], "value is LOW")
+	assert.Contains(t, bodies[1], "value is HIGH")
+}
+
 func TestProcess(t *testing.T) {
 	//store := &MockCurrencySaver{
 	//	GetItemFn: func(hash string) (*dynamo.Item, error) {

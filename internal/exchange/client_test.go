@@ -70,7 +70,7 @@ func TestGetExchangeRate(t *testing.T) {
 	})
 
 	t.Run("SuccessNonUSD", func(t *testing.T) {
-		rates := map[string]interface{}{
+		rates := map[string]any{
 			"AED": 3.672538,
 			"AUD": 1.390866,
 			"ALL": 125.716501,
@@ -97,7 +97,7 @@ func TestGetExchangeRate(t *testing.T) {
 	})
 
 	t.Run("SuccessFromCurrencyUSD", func(t *testing.T) {
-		rates := map[string]interface{}{
+		rates := map[string]any{
 			"AED": 3.672538,
 			"AUD": 1.390866,
 			"ALL": 125.716501,
@@ -125,7 +125,7 @@ func TestGetExchangeRate(t *testing.T) {
 	})
 
 	t.Run("SuccessToCurrencyUSD", func(t *testing.T) {
-		rates := map[string]interface{}{
+		rates := map[string]any{
 			"AED": 3.672538,
 			"AUD": 1.390866,
 			"ALL": 125.716501,
@@ -151,4 +151,70 @@ func TestGetExchangeRate(t *testing.T) {
 		assert.Equal(t, float32(0.27229124), resp)
 		require.NoError(t, err)
 	})
+}
+
+// A rate that is missing, null or zero must be an error. Otherwise the conversion
+// yields 0 or +Inf, which trips the LOW/HIGH bounds and sends a false alert.
+func TestGetExchangeRateInvalidRates(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		request Request
+	}{
+		{
+			name:    "from USD, to-currency missing",
+			body:    `{"base":"USD","rates":{"AED":3.67}}`,
+			request: Request{FromCurrency: "USD", ToCurrency: "INR"},
+		},
+		{
+			name:    "to USD, from-currency missing",
+			body:    `{"base":"USD","rates":{"AUD":1.39}}`,
+			request: Request{FromCurrency: "AED", ToCurrency: "USD"},
+		},
+		{
+			name:    "cross rate, to-currency missing",
+			body:    `{"base":"USD","rates":{"AUD":1.39}}`,
+			request: Request{FromCurrency: "AUD", ToCurrency: "INR"},
+		},
+		{
+			name:    "cross rate, from-currency missing",
+			body:    `{"base":"USD","rates":{"INR":83.1}}`,
+			request: Request{FromCurrency: "AUD", ToCurrency: "INR"},
+		},
+		{
+			name:    "rate is null",
+			body:    `{"base":"USD","rates":{"INR":null}}`,
+			request: Request{FromCurrency: "USD", ToCurrency: "INR"},
+		},
+		{
+			name:    "rate is not a number",
+			body:    `{"base":"USD","rates":{"INR":"83.1"}}`,
+			request: Request{FromCurrency: "USD", ToCurrency: "INR"},
+		},
+		{
+			name:    "rate is zero",
+			body:    `{"base":"USD","rates":{"AED":0}}`,
+			request: Request{FromCurrency: "AED", ToCurrency: "USD"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &mockClient{doFn: func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(bytes.NewReader([]byte(tt.body))),
+				}, nil
+			}}
+			c := NewClient("", m, "")
+
+			var resp float32
+			var err error
+			require.NotPanics(t, func() {
+				resp, err = c.GetExchangeRate(context.Background(), tt.request)
+			})
+			require.Error(t, err)
+			assert.Equal(t, float32(0), resp)
+		})
+	}
 }
