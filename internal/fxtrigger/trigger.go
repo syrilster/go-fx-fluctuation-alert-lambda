@@ -27,8 +27,12 @@ const (
 	configPathKey = "CONFIG_PATH"
 	lowerBound    = "LOWER_BOUND"
 	upperBound    = "UPPER_BOUND"
-	loggerKey     = "logger"
 )
+
+// ctxKey is an unexported type for context keys, avoiding collisions with keys from other packages.
+type ctxKey string
+
+const loggerKey ctxKey = "logger"
 
 var emailText = "HIGH"
 var fromCurrency string

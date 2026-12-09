@@ -19,12 +19,6 @@ import (
 	"github.com/syrilster/go-fx-fluctuation-alert-lambda/internal/store/mocks"
 )
 
-const (
-	dummyHash    = "12345"
-	dummyCurrVal = "59"
-	dummyTable   = "fx_rate"
-)
-
 var testYaml = `
 toEmail: test@gmail.com
 `
