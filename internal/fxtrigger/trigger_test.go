@@ -24,6 +24,11 @@ toEmail: test@gmail.com
 `
 var testYAMLFile, _ = createTempFile("config.yaml", []byte(testYaml))
 
+func init() {
+	// createTempFile writes to os.TempDir(), so allow config reads from there.
+	configDir = os.TempDir()
+}
+
 var dummyConfig = &Config{
 	ToEmail:          "test@gmail.com",
 	FromEmail:        "test@gmail.com",

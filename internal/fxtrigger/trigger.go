@@ -70,7 +70,7 @@ func Handler(ctx context.Context, request CustomEvent) error {
 
 	cfgPath := os.Getenv(configPathKey)
 
-	log.Info(fmt.Sprintf("Loading config values from path: %s", cfgPath))
+	log.Info("Loading config values", slog.String("path", cfgPath))
 	var c Config
 	cfg := c.getConfig(cfgPath)
 

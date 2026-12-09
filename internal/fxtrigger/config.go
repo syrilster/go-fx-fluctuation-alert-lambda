@@ -1,10 +1,11 @@
 package fxtrigger
 
 import (
-	"gopkg.in/yaml.v3"
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
@@ -19,9 +20,22 @@ type Config struct {
 	AppID            string  //From env
 }
 
+// configDir is the only directory config files may be read from (relative to the
+// Lambda working directory). It is a var so tests can point it elsewhere.
+var configDir = "config"
+
+// getConfig loads the YAML config named by path. Only the file name is used and it
+// is resolved inside configDir via os.Root, so the path cannot escape that directory.
 func (c *Config) getConfig(path string) *Config {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	bytes, err := os.ReadFile(filepath.Clean(path))
+	root, err := os.OpenRoot(configDir)
+	if err != nil {
+		log.Error("Invalid Config Directory", slog.Any("error", err))
+		return nil
+	}
+	defer root.Close()
+
+	bytes, err := root.ReadFile(filepath.Base(path))
 	if err != nil {
 		log.Error("Invalid Config Path", slog.Any("error", err))
 		return nil
