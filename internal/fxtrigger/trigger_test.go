@@ -19,16 +19,15 @@ import (
 	"github.com/syrilster/go-fx-fluctuation-alert-lambda/internal/store/mocks"
 )
 
-const (
-	dummyHash    = "12345"
-	dummyCurrVal = "59"
-	dummyTable   = "fx_rate"
-)
-
 var testYaml = `
 toEmail: test@gmail.com
 `
 var testYAMLFile, _ = createTempFile("config.yaml", []byte(testYaml))
+
+func init() {
+	// createTempFile writes to os.TempDir(), so allow config reads from there.
+	configDir = os.TempDir()
+}
 
 var dummyConfig = &Config{
 	ToEmail:          "test@gmail.com",

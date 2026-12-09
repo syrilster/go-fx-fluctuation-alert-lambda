@@ -27,8 +27,12 @@ const (
 	configPathKey = "CONFIG_PATH"
 	lowerBound    = "LOWER_BOUND"
 	upperBound    = "UPPER_BOUND"
-	loggerKey     = "logger"
 )
+
+// ctxKey is an unexported type for context keys, avoiding collisions with keys from other packages.
+type ctxKey string
+
+const loggerKey ctxKey = "logger"
 
 var emailText = "HIGH"
 var fromCurrency string
@@ -66,7 +70,7 @@ func Handler(ctx context.Context, request CustomEvent) error {
 
 	cfgPath := os.Getenv(configPathKey)
 
-	log.Info(fmt.Sprintf("Loading config values from path: %s", cfgPath))
+	log.Info("Loading config values", slog.String("path", cfgPath))
 	var c Config
 	cfg := c.getConfig(cfgPath)
 
