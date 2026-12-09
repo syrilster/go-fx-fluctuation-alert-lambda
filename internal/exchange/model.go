@@ -6,6 +6,6 @@ type Request struct {
 }
 
 type Response struct {
-	Base  string                 `json:"base"`
-	Rates map[string]interface{} `json:"rates"`
+	Base  string         `json:"base"`
+	Rates map[string]any `json:"rates"`
 }
