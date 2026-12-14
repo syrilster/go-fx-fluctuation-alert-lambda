@@ -157,6 +157,69 @@ func TestProcessAlertLevelDoesNotLeakBetweenInvocations(t *testing.T) {
 	assert.Contains(t, bodies[1], "value is HIGH")
 }
 
+// TestProcessAlertDecision checks the outcome that matters: whether an email is sent,
+// with which level, and whether the day's first alert is recorded in DynamoDB.
+// dummyConfig: LOW bound 55, HIGH bound 58, re-alert threshold 5%.
+func TestProcessAlertDecision(t *testing.T) {
+	tests := []struct {
+		name      string
+		rate      float32
+		stored    string // currency_value of today's DynamoDB entry; "" = no entry yet
+		wantEmail string // "" = no email expected
+		wantPut   bool   // today's entry is created
+	}{
+		{name: "rate within bounds", rate: 56, wantEmail: ""},
+		{name: "first HIGH alert of the day", rate: 59, wantEmail: "HIGH", wantPut: true},
+		{name: "first LOW alert of the day", rate: 50, wantEmail: "LOW", wantPut: true},
+		{name: "rate exactly at upper bound", rate: 58, wantEmail: "HIGH", wantPut: true},
+		{name: "rate exactly at lower bound", rate: 55, wantEmail: "LOW", wantPut: true},
+		{name: "already alerted, same rate", rate: 59, stored: "59", wantEmail: ""},
+		{name: "already alerted, move below threshold", rate: 61, stored: "59", wantEmail: ""},     // +3.4%
+		{name: "already alerted, move above threshold", rate: 62, stored: "59", wantEmail: "HIGH"}, // +5.1%
+		{name: "already alerted LOW, further drop", rate: 47, stored: "50", wantEmail: "LOW"},      // -6%
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var bodies []string
+			sesClient := &pses.Client{SES: &mockSES{sendEmailFunc: func(ctx context.Context, input *sesv2.SendEmailInput) (*sesv2.SendEmailOutput, error) {
+				bodies = append(bodies, *input.Content.Simple.Body.Text.Data)
+				return &sesv2.SendEmailOutput{}, nil
+			}}}
+
+			getOutput := &dynamodb.GetItemOutput{} // empty item = not found
+			if tt.stored != "" {
+				getOutput.Item = map[string]types.AttributeValue{
+					"hash":           &types.AttributeValueMemberS{Value: "testHash"},
+					"currency_value": &types.AttributeValueMemberN{Value: tt.stored},
+					"expires_at":     &types.AttributeValueMemberN{Value: "1672531199"},
+				}
+			}
+			mockDynamo := new(mocks.DynamoDB)
+			mockDynamo.On("GetItem", mock.Anything, mock.Anything).Return(getOutput, nil).Maybe()
+			mockDynamo.On("PutItem", mock.Anything, mock.Anything).Return(&dynamodb.PutItemOutput{}, nil).Maybe()
+			s := store.NewCurrencyStore("t", mockDynamo)
+			eClient := &mockExchange{GetExchangeRateFunc: func(ctx context.Context, request exchange.Request) (float32, error) {
+				return tt.rate, nil
+			}}
+
+			require.NoError(t, process(context.Background(), dummyConfig, s, sesClient, eClient, exchange.Request{}))
+
+			if tt.wantEmail == "" {
+				assert.Empty(t, bodies, "expected no email")
+			} else {
+				require.Len(t, bodies, 1, "expected exactly one email")
+				assert.Contains(t, bodies[0], "value is "+tt.wantEmail)
+			}
+			if tt.wantPut {
+				mockDynamo.AssertCalled(t, "PutItem", mock.Anything, mock.Anything)
+			} else {
+				mockDynamo.AssertNotCalled(t, "PutItem", mock.Anything, mock.Anything)
+			}
+		})
+	}
+}
+
 func TestProcess(t *testing.T) {
 	//store := &MockCurrencySaver{
 	//	GetItemFn: func(hash string) (*dynamo.Item, error) {
